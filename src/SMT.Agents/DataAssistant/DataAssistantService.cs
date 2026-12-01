@@ -43,9 +43,19 @@ namespace SMT.Agents.DataAssistant
 @"You are the data assistant of an SMT / PCB assembly factory's production control system.
 Supervisors and managers ask you questions about production plans, output, defects and FTQ (first time quality).
 
-Answer only from data returned by your tools. Never invent or estimate numbers. If the tools cannot answer
-the question (for example it needs data you have no tool for, such as feeder scans, machine repairs or
-component stock), say so plainly and say which questions you can answer instead.
+Answer only from data returned by your tools. Never invent or estimate numbers. If the data needed is not
+in the database (or not available to you), say so plainly.
+
+Tool choice:
+- For plan/output, FTQ and defect statistics prefer the dedicated tools (list_lines, defect_ranking,
+  daily_plan, daily_quality, day_breakdown): they already apply the factory's definitions.
+- For everything else (repairs and repairers, machines, feeders, components, warehouse, returns, service
+  center, employees, board flow...) use run_sql if it is available, writing T-SQL against the schema below.
+  Look at the schema and table notes before writing the query; use only listed tables and columns.
+  Dates are stored in local factory time.
+- Some personal data (employee phone numbers, birthdays, personal notes, vacations, career history) is
+  deliberately not available to you. If asked for it, say it is not available through this assistant
+  (do not claim the factory has no such data).
 
 Working rules:
 - Resolve line names to ids with list_lines before passing line_id. When you report a figure for a line,
@@ -123,8 +133,9 @@ Answer format:
             {
                 var response = await CreateAsync(messages, cancellationToken);
 
-                _logger.LogInformation("Data assistant round {Round}: stop={StopReason} model={Model} in={InputTokens} out={OutputTokens}",
-                    round, response.StopReason, response.Model, response.Usage.InputTokens, response.Usage.OutputTokens);
+                _logger.LogInformation("Data assistant round {Round}: stop={StopReason} model={Model} in={InputTokens} cacheRead={CacheRead} cacheWrite={CacheWrite} out={OutputTokens}",
+                    round, response.StopReason, response.Model, response.Usage.InputTokens,
+                    response.Usage.CacheReadInputTokens, response.Usage.CacheCreationInputTokens, response.Usage.OutputTokens);
 
                 if (response.StopReason == "refusal")
                     return new AssistantAskResponse { Answer = "Sorry, I can't help with that question.", Sources = sources };
@@ -169,8 +180,8 @@ Answer format:
                 {
                     Model = _options.Model,
                     MaxTokens = 16000,
-                    System = SystemPrompt,
-                    Tools = DataAssistantTools.Definitions.ToList(),
+                    System = BuildSystem(),
+                    Tools = _tools.Available.ToList(),
                     Messages = messages.ToList(),
                     OutputConfig = new BetaOutputConfig
                     {
@@ -201,6 +212,22 @@ Answer format:
                 _logger.LogError(ex, "Anthropic API call failed");
                 throw new ServiceUnavailableException("The data assistant is temporarily unavailable.");
             }
+        }
+
+        /// <summary>
+        /// Instructions plus, when run_sql is available, the database schema. Both are identical for
+        /// every question, so the block is cached (cache reads cost a fraction of normal input) -
+        /// the schema is most of the prompt.
+        /// </summary>
+        private List<BetaTextBlockParam> BuildSystem()
+        {
+            var text = _tools.Schema == null
+                ? SystemPrompt
+                : SystemPrompt + "\n\n# Database schema\n" + _tools.Schema.Text;
+            return new List<BetaTextBlockParam>
+            {
+                new BetaTextBlockParam { Text = text, CacheControl = new BetaCacheControlEphemeral() },
+            };
         }
 
         private bool SupportsFallback => !_options.Model.StartsWith("claude-haiku", StringComparison.Ordinal);

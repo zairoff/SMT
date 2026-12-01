@@ -21,6 +21,7 @@ using SMT.Access.Repository.Service;
 using SMT.Access.Repository.Statics;
 using SMT.Access.Unit;
 using SMT.Agents.DataAssistant;
+using SMT.Agents.DataAssistant.Sql;
 using SMT.Notification;
 using SMT.Security;
 using SMT.Services;
@@ -263,6 +264,17 @@ namespace SMT.Api.Extensions
                 assistantOptions.Model = assistantModel;
             services.AddSingleton(assistantOptions);
             services.AddSingleton(_ => new AnthropicClient { ApiKey = assistantOptions.ApiKey ?? "" });
+            // run_sql: model-written SELECTs over a separate read-only SQL login (db_datareader + DENY on
+            // personal data; script in deploy/sql). Only offered when that connection string is configured
+            // (user-secrets / app pool env var ConnectionStrings__AssistantReadOnly), never the app's own login.
+            var assistantReadOnly = configuration.GetConnectionString("AssistantReadOnly");
+            if (!string.IsNullOrWhiteSpace(assistantReadOnly))
+            {
+                services.AddSingleton<IReadOnlySqlRunner>(new ReadOnlySqlRunner(assistantReadOnly));
+                services.AddScoped(sp => new AssistantSqlAccess(
+                    DatabaseSchema.For(sp.GetRequiredService<AppDbContext>()),
+                    sp.GetRequiredService<IReadOnlySqlRunner>()));
+            }
             services.AddTransient<DataAssistantTools>();
             services.AddTransient<IDataAssistantService, DataAssistantService>();
 

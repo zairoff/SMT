@@ -1,5 +1,6 @@
 using Anthropic.Models.Beta.Messages;
 using SMT.Access.Repository.Statics;
+using SMT.Agents.DataAssistant.Sql;
 using SMT.Services.Interfaces;
 using System;
 using System.Collections.Generic;
@@ -10,10 +11,24 @@ using System.Threading.Tasks;
 
 namespace SMT.Agents.DataAssistant
 {
+    /// <summary>The read-only SQL access: the database description and the runner over the read-only login.</summary>
+    public class AssistantSqlAccess
+    {
+        public AssistantSqlAccess(DatabaseSchema schema, IReadOnlySqlRunner runner)
+        {
+            Schema = schema;
+            Runner = runner;
+        }
+
+        public DatabaseSchema Schema { get; }
+
+        public IReadOnlySqlRunner Runner { get; }
+    }
+
     /// <summary>
-    /// The read-only tools the data assistant may call. Each one wraps an existing
-    /// repository/service query - the model never sees SQL or the DbContext, and
-    /// nothing here writes data.
+    /// The read-only tools the data assistant may call: five curated statistics queries, plus
+    /// run_sql (model-written SELECTs, checked by <see cref="SqlQueryGuard"/> and run over a
+    /// read-only login) when that login is configured. Nothing here writes data.
     /// </summary>
     public class DataAssistantTools
     {
@@ -28,12 +43,32 @@ namespace SMT.Agents.DataAssistant
 
         private readonly IStaticsRepository _statics;
         private readonly ILineService _lineService;
+        private readonly AssistantSqlAccess _sql;
 
-        public DataAssistantTools(IStaticsRepository statics, ILineService lineService)
+        public DataAssistantTools(IStaticsRepository statics, ILineService lineService, AssistantSqlAccess sql = null)
         {
             _statics = statics;
             _lineService = lineService;
+            _sql = sql;
         }
+
+        /// <summary>Null when run_sql is not configured.</summary>
+        public DatabaseSchema Schema => _sql?.Schema;
+
+        /// <summary>The tools offered to the model: the curated ones, plus run_sql when configured.</summary>
+        public IReadOnlyList<BetaToolUnion> Available => _sql == null ? Definitions : Definitions.Append(RunSqlDefinition).ToList();
+
+        public static BetaToolUnion RunSqlDefinition { get; } = Tool("run_sql",
+            "Run ONE read-only T-SQL SELECT against the factory database described in the system prompt and get the rows back " +
+            "(max " + ReadOnlySqlRunner.MaxRows + " rows, 15 s timeout). Use it for anything the other tools don't cover: repairs and " +
+            "repairers, machines, feeders, components and requests, warehouse, returned products, service center, employees, board flow. " +
+            "Aggregate in SQL (COUNT/SUM/GROUP BY, TOP n) instead of fetching raw rows, and join to name columns so results are readable. " +
+            "If the query fails, read the error and fix the query.",
+            new Dictionary<string, object>
+            {
+                ["query"] = new { type = "string", description = "A single T-SQL SELECT (WITH ... SELECT is fine). No INSERT/UPDATE/DELETE/DDL." },
+            },
+            new[] { "query" });
 
         public static IReadOnlyList<BetaToolUnion> Definitions { get; } = new List<BetaToolUnion>
         {
@@ -165,6 +200,25 @@ namespace SMT.Agents.DataAssistant
                     }));
                 }
 
+                case "run_sql":
+                {
+                    if (_sql == null)
+                        throw new ToolInputException("run_sql is not available on this server.");
+                    var query = String(input, "query");
+                    var problem = SqlQueryGuard.Validate(query, _sql.Schema.Tables);
+                    if (problem != null)
+                        throw new ToolInputException(problem);
+                    try
+                    {
+                        return await _sql.Runner.RunAsync(query);
+                    }
+                    catch (Microsoft.Data.SqlClient.SqlException ex)
+                    {
+                        // SQL errors (bad column, permission denied, timeout) go back to the model to fix.
+                        throw new ToolInputException("SQL error: " + ex.Message);
+                    }
+                }
+
                 default:
                     throw new ToolInputException($"Unknown tool '{name}'");
             }
@@ -173,6 +227,8 @@ namespace SMT.Agents.DataAssistant
         /// <summary>Short human-readable form of a call, shown under the answer as its source.</summary>
         public static string Describe(string name, IReadOnlyDictionary<string, JsonElement> input)
         {
+            if (name == "run_sql" && input.TryGetValue("query", out var query) && query.ValueKind == JsonValueKind.String)
+                return "SQL: " + System.Text.RegularExpressions.Regex.Replace(query.GetString(), @"\s+", " ").Trim();
             var args = string.Join(", ", input.Select(kv => $"{kv.Key}={kv.Value}"));
             return $"{name}({args})";
         }
