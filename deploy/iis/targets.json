@@ -1,0 +1,9 @@
+[
+  {
+    "name": "smt-backend",
+    "path": "D:/www/smt-backend",
+    "healthUrl": "http://10.74.50.29:8086/api/ScanRule",
+    "backupRoot": "D:/www/_backup",
+    "keepBackups": 5
+  }
+]
