@@ -22,7 +22,8 @@ namespace SMT.Agents.DataAssistant
     {
         public string ApiKey { get; set; }
 
-        public string Model { get; set; } = "claude-opus-5-5";
+        // Haiku: the questions are simple lookups over a few tools, so the cheapest model is enough.
+        public string Model { get; set; } = "claude-haiku-5-5";
 
         /// <summary>Upper bound on model round-trips per question; each round may run several tools.</summary>
         public int MaxRounds { get; set; } = 8;
@@ -47,7 +48,10 @@ the question (for example it needs data you have no tool for, such as feeder sca
 component stock), say so plainly and say which questions you can answer instead.
 
 Working rules:
-- Resolve line names to ids with list_lines before passing line_id.
+- Resolve line names to ids with list_lines before passing line_id. When you report a figure for a line,
+  take the line's name from the ""line"" field of that same tool result, never from memory of an id.
+- For ""which line"" questions, prefer one call that covers all lines (defect_ranking with group_by=line,
+  or day_breakdown) over one call per line.
 - Interpret relative dates (""yesterday"", ""last week"", ""this month"") from the date given in the question.
 - Call several tools in parallel when they are independent.
 - When comparing periods or lines, compute the differences yourself from the tool results.
@@ -161,7 +165,7 @@ Answer format:
         {
             try
             {
-                return await _client.Beta.Messages.Create(new MessageCreateParams
+                var parameters = new MessageCreateParams
                 {
                     Model = _options.Model,
                     MaxTokens = 16000,
@@ -174,10 +178,18 @@ Answer format:
                         Effort = Effort.Medium,
                         Format = new BetaJsonOutputFormat { Schema = AnswerSchema },
                     },
-                    // If the model declines on a safety classifier, the server retries on its default fallback model.
-                    Betas = ["server-side-fallback-2026-07-01"],
-                    Fallbacks = new Default(),
-                }, cancellationToken);
+                };
+
+                // Server-side refusal fallback (retry on a default fallback model) exists for the
+                // Opus/Sonnet/Fable lines only. Haiku rejects the field - even as null - so leave it unset.
+                if (SupportsFallback)
+                    parameters = parameters with
+                    {
+                        Betas = ["server-side-fallback-2026-07-01"],
+                        Fallbacks = new Default(),
+                    };
+
+                return await _client.Beta.Messages.Create(parameters, cancellationToken);
             }
             catch (AnthropicRateLimitException ex)
             {
@@ -190,6 +202,8 @@ Answer format:
                 throw new ServiceUnavailableException("The data assistant is temporarily unavailable.");
             }
         }
+
+        private bool SupportsFallback => !_options.Model.StartsWith("claude-haiku", StringComparison.Ordinal);
 
         private async Task<BetaContentBlockParam> RunToolAsync(BetaToolUseBlock toolUse)
         {

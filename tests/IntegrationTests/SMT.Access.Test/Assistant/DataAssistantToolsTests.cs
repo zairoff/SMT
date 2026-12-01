@@ -63,10 +63,12 @@ namespace SMT.Access.Test.Assistant
             var result = Parse(await _tools.ExecuteAsync("defect_ranking",
                 Input(new { group_by = "defect", from = "2026-11-20", to = "2026-11-20", line_id = _line1.Id })));
 
-            Assert.Equal("Tombstone", result[0].GetProperty("name").GetString());
-            Assert.Equal(3, result[0].GetProperty("count").GetInt32());
-            Assert.Equal("Bridge", result[1].GetProperty("name").GetString());
-            Assert.Equal(1, result[1].GetProperty("count").GetInt32());
+            Assert.Equal("SMT-1", result.GetProperty("line").GetProperty("name").GetString());
+            var defects = result.GetProperty("defects");
+            Assert.Equal("Tombstone", defects[0].GetProperty("name").GetString());
+            Assert.Equal(3, defects[0].GetProperty("count").GetInt32());
+            Assert.Equal("Bridge", defects[1].GetProperty("name").GetString());
+            Assert.Equal(1, defects[1].GetProperty("count").GetInt32());
         }
 
         [Fact]
@@ -85,9 +87,23 @@ namespace SMT.Access.Test.Assistant
             var result = Parse(await _tools.ExecuteAsync("daily_quality",
                 Input(new { from = "2026-11-20", to = "2026-11-20", line_id = _line1.Id })));
 
+            // Labelled with the line, so a model can't attach the figures to the wrong line name.
+            Assert.Equal("SMT-1", result.GetProperty("line").GetProperty("name").GetString());
             // 4 defects on 200 boards -> 98%.
-            Assert.Equal(98.0, result[0].GetProperty("ftq").GetDouble());
-            Assert.Equal(200, result[0].GetProperty("produced").GetInt32());
+            var day = result.GetProperty("days")[0];
+            Assert.Equal(98.0, day.GetProperty("ftq").GetDouble());
+            Assert.Equal(200, day.GetProperty("produced").GetInt32());
+        }
+
+        [Fact]
+        public async Task DailyPlan_AllLines_AndUnknownLine()
+        {
+            var all = Parse(await _tools.ExecuteAsync("daily_plan", Input(new { from = "2026-11-20", to = "2026-11-20" })));
+            Assert.Equal("all lines", all.GetProperty("line").GetString());
+            Assert.Equal(350, all.GetProperty("days")[0].GetProperty("planned").GetInt32());
+
+            await Assert.ThrowsAsync<ToolInputException>(() => _tools.ExecuteAsync("daily_plan",
+                Input(new { from = "2026-11-20", to = "2026-11-20", line_id = 999 })));
         }
 
         [Fact]
@@ -160,7 +176,8 @@ namespace SMT.Access.Test.Assistant
             public FakeLineService(AppDbContext db) => _db = db;
 
             public Task<IEnumerable<LineResponse>> GetAllAsync(bool? isActive) =>
-                Task.FromResult<IEnumerable<LineResponse>>(_db.Lines.OrderBy(l => l.Id)
+                // Same filter as LineService: IsActive == isActive (so null matches nothing).
+                Task.FromResult<IEnumerable<LineResponse>>(_db.Lines.Where(l => l.IsActive == isActive).OrderBy(l => l.Id)
                     .Select(l => new LineResponse { Id = l.Id, Name = l.Name, IsActive = l.IsActive }).ToList());
 
             public Task<LineResponse> GetAsync(int id) => throw new NotImplementedException();

@@ -99,8 +99,9 @@ namespace SMT.Agents.DataAssistant
             switch (name)
             {
                 case "list_lines":
-                    var lines = await _lineService.GetAllAsync(null);
-                    return Serialize(lines.Select(l => new { l.Id, l.Name, l.IsActive }));
+                    // GetAllAsync(null) filters on IsActive == null and returns nothing, so ask for both states.
+                    var lines = (await _lineService.GetAllAsync(true)).Concat(await _lineService.GetAllAsync(false));
+                    return Serialize(lines.OrderBy(l => l.Id).Select(l => new { l.Id, l.Name, l.IsActive }));
 
                 case "defect_ranking":
                 {
@@ -114,24 +115,32 @@ namespace SMT.Agents.DataAssistant
                         case "brand": return Serialize(await _statics.GroupByBrandAsync(from, to));
                         case "line": return Serialize(await _statics.GroupByLineAsync(from, to));
                         case "defect":
-                            return Serialize(lineId.HasValue
-                                ? await _statics.GroupByDefectAsync(lineId.Value, from, to)
-                                : await _statics.GroupByDefectAsync(from, to));
+                            return Serialize(new
+                            {
+                                line = await LineLabelAsync(lineId),
+                                defects = lineId.HasValue
+                                    ? await _statics.GroupByDefectAsync(lineId.Value, from, to)
+                                    : await _statics.GroupByDefectAsync(from, to),
+                            });
                         default:
                             throw new ToolInputException("group_by must be one of model, product, brand, line, defect");
                     }
                 }
 
+                // The per-day results carry no line, so each answer is labelled with the line it is for -
+                // otherwise, after several per-line calls, a model has to remember which id was which.
                 case "daily_plan":
                 {
                     var (from, to) = DateRange(input);
-                    return Serialize(await _statics.GetPlanStaticsAsync(from, to, OptionalInt(input, "line_id")));
+                    var lineId = OptionalInt(input, "line_id");
+                    return Serialize(new { line = await LineLabelAsync(lineId), days = await _statics.GetPlanStaticsAsync(from, to, lineId) });
                 }
 
                 case "daily_quality":
                 {
                     var (from, to) = DateRange(input);
-                    return Serialize(await _statics.GetQualityStaticsAsync(from, to, OptionalInt(input, "line_id")));
+                    var lineId = OptionalInt(input, "line_id");
+                    return Serialize(new { line = await LineLabelAsync(lineId), days = await _statics.GetQualityStaticsAsync(from, to, lineId) });
                 }
 
                 case "day_breakdown":
@@ -183,6 +192,17 @@ namespace SMT.Agents.DataAssistant
         }
 
         private static string Serialize(object value) => JsonSerializer.Serialize(value, JsonOptions);
+
+        private async Task<object> LineLabelAsync(int? lineId)
+        {
+            if (!lineId.HasValue)
+                return "all lines";
+            var line = (await _lineService.GetAllAsync(true)).Concat(await _lineService.GetAllAsync(false))
+                .FirstOrDefault(l => l.Id == lineId.Value);
+            if (line == null)
+                throw new ToolInputException($"No line with id {lineId}; call list_lines for valid ids");
+            return new { id = line.Id, name = line.Name };
+        }
 
         private static (DateTime from, DateTime to) DateRange(IReadOnlyDictionary<string, JsonElement> input)
         {
