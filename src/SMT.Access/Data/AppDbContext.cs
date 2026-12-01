@@ -7,6 +7,7 @@ using SMT.Domain.BoardFlow;
 using SMT.Domain.BoardFlow.V2;
 using SMT.Domain.Feeder;
 using SMT.Domain.ReturnedProducts;
+using SMT.Domain.Scanning;
 using SMT.Domain.Service;
 using System;
 using System.Collections.Generic;
@@ -75,6 +76,8 @@ namespace SMT.Access.Data
         public DbSet<ChangeoverSession> ChangeoverSessions { get; set; }
         public DbSet<ChangeoverItem> ChangeoverItems { get; set; }
         public DbSet<FeederScanLog> FeederScanLogs { get; set; }
+        public DbSet<ScanRule> ScanRules { get; set; }
+        public DbSet<UnmatchedScan> UnmatchedScans { get; set; }
 
         public AppDbContext(DbContextOptions<AppDbContext> options) : base(options)
         {
@@ -268,6 +271,33 @@ namespace SMT.Access.Data
                 .OnDelete(DeleteBehavior.Restrict);
 
             ConfigureFeeder(modelBuilder);
+            ConfigureScanning(modelBuilder);
+        }
+
+        // Reel label scan rules (PrinterApp and smt-ui "Scan & Print").
+        private static void ConfigureScanning(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<ScanRule>(e =>
+            {
+                e.Property(r => r.Name).HasMaxLength(200).IsRequired();
+                e.Property(r => r.Separators).HasMaxLength(50);
+                e.Property(r => r.Pattern).HasMaxLength(500);
+                e.Property(r => r.MustContain).HasMaxLength(100);
+                e.Property(r => r.RemoveChars).HasMaxLength(50);
+                e.Property(r => r.Example).HasMaxLength(UnmatchedScan.RawMaxLength);
+                e.Property(r => r.CreatedBy).HasMaxLength(100);
+                e.Property(r => r.UpdatedBy).HasMaxLength(100);
+                e.HasIndex(r => r.Priority);
+            });
+
+            modelBuilder.Entity<UnmatchedScan>(e =>
+            {
+                // Bounded so it can be indexed - repeats of a scan are looked up by their exact text.
+                e.Property(u => u.Raw).HasMaxLength(UnmatchedScan.RawMaxLength).IsRequired();
+                e.Property(u => u.Source).HasMaxLength(50);
+                e.HasIndex(u => u.Raw);
+                e.HasIndex(u => u.LastSeenAt);
+            });
         }
 
         // Feeder verification. Everything is Restrict except setup -> items, so SQL Server doesn't

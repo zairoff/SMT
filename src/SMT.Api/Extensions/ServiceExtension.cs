@@ -16,6 +16,7 @@ using SMT.Access.Repository.Interfaces;
 using SMT.Access.Repository.Interfaces.ReturnedProducts;
 using SMT.Access.Repository.Interfaces.Service;
 using SMT.Access.Repository.ReturnedProducts;
+using SMT.Access.Repository.Scanning;
 using SMT.Access.Repository.Service;
 using SMT.Access.Repository.Statics;
 using SMT.Access.Unit;
@@ -34,8 +35,10 @@ using SMT.Services.Interfaces.Documents;
 using SMT.Services.Interfaces.Feeder;
 using SMT.Services.Interfaces.FileSystem;
 using SMT.Services.Interfaces.ReturnedProducts;
+using SMT.Services.Interfaces.Scanning;
 using SMT.Services.Mapping;
 using SMT.Services.ReturnedProducts;
+using SMT.Services.Scanning;
 using SMT.Services.Service;
 using System;
 using System.Linq;
@@ -184,6 +187,8 @@ namespace SMT.Api.Extensions
             services.AddTransient<IFeederSlotRepository, FeederSlotRepository>();
             services.AddTransient<IFeederSetupRepository, FeederSetupRepository>();
             services.AddTransient<IFeederScanLogRepository, FeederScanLogRepository>();
+            services.AddTransient<IScanRuleRepository, ScanRuleRepository>();
+            services.AddTransient<IUnmatchedScanRepository, UnmatchedScanRepository>();
 
             /*************   Services  ************/
 
@@ -239,6 +244,7 @@ namespace SMT.Api.Extensions
             services.AddTransient<ILineMachineService, LineMachineService>();
             services.AddTransient<IFeederSetupService, FeederSetupService>();
             services.AddTransient<IFeederStationService, FeederStationService>();
+            services.AddTransient<IScanRuleService, ScanRuleService>();
 
             /*************   Security  ************/
             services.AddTransient<IUserService, UserService>();
