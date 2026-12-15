@@ -16,6 +16,8 @@ namespace SMT.Security
 {
     public class UserService : IUserService
     {
+        private const int DefaultTokenLifetimeDays = 365;
+
         private readonly RoleManager<IdentityRole> _roleManager;
         private readonly UserManager<ApplicationUser> _userManager;
         private readonly IConfiguration _configuration;
@@ -166,8 +168,12 @@ namespace SMT.Security
             claims.Add(new Claim("id", user.Id));
             claims.Add(new Claim("username", user.UserName));
 
+            // Users stay logged in until they log out themselves. A JWT can't be revoked, so
+            // the lifetime is long but finite; changing AppSettings:Secret logs everyone out.
+            var lifetimeDays = _configuration.GetValue<int?>("AppSettings:TokenLifetimeDays") ?? DefaultTokenLifetimeDays;
+
             var token = new JwtSecurityToken(
-                expires: DateTime.Now.AddHours(1),
+                expires: DateTime.UtcNow.AddDays(lifetimeDays),
                 claims: claims,
                 signingCredentials: new SigningCredentials(new SymmetricSecurityKey(key), SecurityAlgorithms.HmacSha256)
                 );

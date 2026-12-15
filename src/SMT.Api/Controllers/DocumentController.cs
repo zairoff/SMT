@@ -26,7 +26,8 @@ namespace SMT.Api.Controllers
     [Authorize]
     public class DocumentController : BaseController
     {
-        private const long DefaultMaxFileSizeMb = 500;
+        // IIS caps a request at 4 GB (requestFiltering maxAllowedContentLength in web.config).
+        private const long DefaultMaxFileSizeMb = 2048;
 
         /// <summary>Identity claim holding a folder's display name ("1 Метрология").</summary>
         public const string TitleClaim = "documents:title";

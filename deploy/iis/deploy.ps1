@@ -6,7 +6,8 @@
   pending migrations -> copy the new binaries -> bring the site back -> health check.
 
   Never touched on the server: appsettings*.json and web.config (the server keeps its own
-  connection strings / settings), wwwroot (uploaded images), documents, Logs.
+  connection strings / settings), wwwroot (uploaded images), documents, Logs. The only
+  change made to the server's web.config is the IIS upload limit (Set-UploadLimit).
 
   Usage (from SMT/):
     deploy\deploy.cmd                     # full deploy
@@ -132,6 +133,32 @@ function Test-Health($t) {
   throw "Site $($t.name) did not come back healthy at $($t.healthUrl) - check $($t.path)\Logs, or run -Rollback"
 }
 
+# The server keeps its own web.config, so settings the app depends on are merged into it
+# here: IIS rejects request bodies over 30 MB by default, which breaks large document uploads.
+# 4294967295 bytes (4 GB) is the IIS maximum; the app enforces Documents:MaxFileSizeMb itself.
+function Set-UploadLimit($t) {
+  $file = Join-Path $t.path 'web.config'
+  if (-not (Test-Path $file)) { return }
+  $xml = New-Object System.Xml.XmlDocument
+  $xml.PreserveWhitespace = $true
+  $xml.Load($file)
+  $server = $xml.SelectSingleNode('/configuration/location/system.webServer')
+  if (-not $server) { $server = $xml.SelectSingleNode('/configuration/system.webServer') }
+  if (-not $server) { Write-Host "    web.config has no system.webServer - upload limit not set" -ForegroundColor Yellow; return }
+
+  $node = $server
+  foreach ($name in 'security', 'requestFiltering', 'requestLimits') {
+    $child = $node.SelectSingleNode($name)
+    if (-not $child) { $child = $node.AppendChild($xml.CreateElement($name)) }
+    $node = $child
+  }
+  $wanted = '4294967295'
+  if ($node.GetAttribute('maxAllowedContentLength') -eq $wanted) { return }
+  $node.SetAttribute('maxAllowedContentLength', $wanted)
+  $xml.Save($file)
+  Step 'web.config: upload limit set to 4 GB'
+}
+
 function Get-BackupDir($t) { Join-Path $t.backupRoot $t.name }
 
 function New-Backup($t) {
@@ -226,6 +253,7 @@ foreach ($t in $targets) {
     Step 'copy binaries'
     try {
       Invoke-Robocopy $outDir $t.path (@('/XF') + $keepFiles + @('/XD') + $dataDirs)
+      Set-UploadLimit $t
     } catch {
       Write-Host "Copy failed - restoring the previous version." -ForegroundColor Red
       Restore-Backup $t $backup
