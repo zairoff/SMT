@@ -49,11 +49,33 @@ namespace SMT.Services.ReturnedProducts
         {
             EnsureScanListTransactionType(returnedProductScanCreate.TransactionType);
 
+            var barcode = (returnedProductScanCreate.Barcode ?? "").Trim();
+            if (barcode.Length == 0)
+                throw new InvalidOperationException("Barcode is required");
+            if (barcode.Length > ReturnedProductScan.BarcodeMaxLength)
+                throw new InvalidOperationException($"Barcode is too long ({ReturnedProductScan.BarcodeMaxLength} characters max)");
+
+            // The same board scanned twice must not be counted twice - on this list or on the
+            // other destination's list.
+            if (await _returnedProductScanRepository.FindAsync(x => x.Barcode == barcode) != null)
+                throw new ConflictException($"{barcode} is already scanned");
+
             var scan = _mapper.Map<ReturnedProductScanCreate, ReturnedProductScan>(returnedProductScanCreate);
+            scan.Barcode = barcode;
             scan.Date = DateTime.Now;
 
             await _returnedProductScanRepository.AddAsync(scan);
-            await _unitOfWork.SaveAsync();
+            try
+            {
+                await _unitOfWork.SaveAsync();
+            }
+            catch (DbUpdateException)
+            {
+                // Lost a race with another device adding the same board (unique index).
+                if (await _returnedProductScanRepository.FindAsync(x => x.Barcode == barcode && x.Id != scan.Id) != null)
+                    throw new ConflictException($"{barcode} is already scanned");
+                throw;
+            }
 
             var created = await _returnedProductScanRepository.FindAsync(x => x.Id == scan.Id);
 

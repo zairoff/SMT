@@ -6,8 +6,11 @@ namespace SMT.Domain.ReturnedProducts
     // Kept server-side so the scan list can be continued from another device.
     public class ReturnedProductScan
     {
+        public const int BarcodeMaxLength = 100;
+
         public int Id { get; set; }
 
+        // Unique across all scan lists: scanning the same board again is rejected.
         public string Barcode { get; set; }
 
         public int? ModelId { get; set; }

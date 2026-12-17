@@ -105,6 +105,16 @@ namespace SMT.Access.Data
             modelBuilder.Entity<Component>()
                 .HasIndex(c => c.RCode);
 
+            // A board can be on the returned-product export scan lists only once, even when
+            // two devices scan it at the same moment (the service checks first; this backs it up).
+            modelBuilder.Entity<ReturnedProductScan>()
+                .Property(s => s.Barcode)
+                .HasMaxLength(ReturnedProductScan.BarcodeMaxLength);
+
+            modelBuilder.Entity<ReturnedProductScan>()
+                .HasIndex(s => s.Barcode)
+                .IsUnique();
+
             // Board flow
             modelBuilder.Entity<BoardReport>()
                 .HasIndex(b => b.QrCode);
